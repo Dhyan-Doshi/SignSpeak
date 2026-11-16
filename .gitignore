@@ -18,6 +18,7 @@ yarn-error.log*
 
 # env files
 .env*
+.env
 
 # vercel
 .vercel
@@ -25,3 +26,39 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# ==========================================
+# Python & Virtual Environments
+# ==========================================
+.venv/
+env/
+venv/
+ENV/
+*.pyc
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ==========================================
+# Jupyter Notebooks
+# ==========================================
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# ==========================================
+# ML Data & Model Artifacts
+# ==========================================
+data/raw/
+data/processed/
+models/*.keras
+models/*.h5
+models/*.tflite
+models/*.onnx
+*.weights.h5
+
+# ==========================================
+# OS / IDE / Logs
+# ==========================================
+.DS_Store
+Thumbs.db
+*.log
