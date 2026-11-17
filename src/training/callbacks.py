@@ -17,6 +17,33 @@ import tensorflow as tf
 from tensorflow.keras.callbacks import Callback, EarlyStopping, ModelCheckpoint, ReduceLROnPlateau
 
 # Default file destination for saving the best model artifact
+
+# ---------------------------------------------------------------------------
+# Custom callback to log the learning rate each epoch
+# ---------------------------------------------------------------------------
+class LearningRateLogger(tf.keras.callbacks.Callback):
+    """Callback that records the optimizer's learning rate at the end of each epoch.
+
+    The learning rate value *before* any potential reduction by ``ReduceLROnPlateau``
+    is added to the ``logs`` dictionary under the key ``"learning_rate"``. Keras
+    automatically adds entries from ``logs`` to the ``History`` object, so the
+    value ends up in ``history.history['learning_rate']`` and will be written to
+    the CSV by ``save_history``.
+    """
+
+    def on_epoch_end(self, epoch, logs=None):
+        logs = logs or {}
+        # Prefer the canonical ``learning_rate`` attribute; fall back to ``lr`` for older TF.
+        optimizer = self.model.optimizer
+        if hasattr(optimizer, "learning_rate"):
+            lr_value = tf.keras.backend.get_value(optimizer.learning_rate)
+        elif hasattr(optimizer, "lr"):
+            lr_value = tf.keras.backend.get_value(optimizer.lr)
+        else:
+            raise AttributeError("Optimizer has no learning_rate or lr attribute")
+        logs["learning_rate"] = lr_value
+
+
 DEFAULT_CHECKPOINT_PATH = Path("models/saved/best_model.keras")
 
 
@@ -98,7 +125,7 @@ def get_callbacks(
         verbose=verbose,
     )
 
-    return [early_stopping, model_checkpoint, reduce_lr]
+    return [LearningRateLogger(), reduce_lr, model_checkpoint, early_stopping]
 
 
 def verify_callbacks() -> None:
