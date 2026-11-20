@@ -135,6 +135,129 @@ function extractSignFrameRoi(
   return { success: true, box: { x: srcX, y: srcY, side } };
 }
 
+/**
+ * Standard MediaPipe hand 21-landmark connectivity graph.
+ * Connects wrist, thumb, index, middle, ring, pinky, and palm knuckles.
+ */
+const HAND_CONNECTIONS: [number, number][] = [
+  // Thumb
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  // Index
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  // Middle
+  [9, 10], [10, 11], [11, 12],
+  // Ring
+  [13, 14], [14, 15], [15, 16],
+  // Pinky
+  [0, 17], [17, 18], [18, 19], [19, 20],
+  // Palm knuckles
+  [5, 9], [9, 13], [13, 17],
+];
+
+/**
+ * Draws the real-time SignFrame-style green hand detection overlay:
+ * 1. Thin green bounding rectangle around the detected hand.
+ * 2. MediaPipe's 21 hand landmarks as small green dots.
+ * 3. Connecting landmark lines in green following standard hand connections.
+ * 4. Aligns with video dimensions and mirrors appropriately if webcam preview is mirrored.
+ */
+function drawHandOverlay(
+  canvas: HTMLCanvasElement,
+  video: HTMLVideoElement,
+  landmarks: Array<{ x: number; y: number }> | null | undefined
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  if (!width || !height) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  // Clear previous frame
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Requirement 7: Hide rectangle and landmarks when no hand is detected
+  if (!landmarks || landmarks.length === 0) {
+    return;
+  }
+
+  // Requirement 6: Keep overlay aligned with video, including any mirroring applied to preview
+  try {
+    const computedTransform = window.getComputedStyle(video).transform;
+    const isMirrored =
+      computedTransform.includes('matrix(-1') ||
+      video.style.transform.includes('scaleX(-1)') ||
+      (video.parentElement ? window.getComputedStyle(video.parentElement).transform.includes('matrix(-1') : false);
+    canvas.style.transform = isMirrored ? 'scaleX(-1)' : 'none';
+  } catch {}
+
+  // 1. Calculate bounding rectangle from landmarks (Requirement 1)
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  for (const lm of landmarks) {
+    const px = lm.x * width;
+    const py = lm.y * height;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  }
+
+  const handW = maxX - minX;
+  const handH = maxY - minY;
+  if (handW > 5 && handH > 5) {
+    // Add comfortable padding around the hand bounds
+    const padX = Math.max(12, handW * 0.12);
+    const padY = Math.max(12, handH * 0.12);
+    const boxX = Math.max(0, minX - padX);
+    const boxY = Math.max(0, minY - padY);
+    const boxW = Math.min(width - boxX, (maxX + padX) - boxX);
+    const boxH = Math.min(height - boxY, (maxY + padY) - boxY);
+
+    ctx.save();
+    ctx.strokeStyle = '#00FF00';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.restore();
+  }
+
+  // 2. Draw connecting landmark lines in green (Requirement 3)
+  ctx.save();
+  ctx.strokeStyle = '#00FF00';
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
+    const p1 = landmarks[startIdx];
+    const p2 = landmarks[endIdx];
+    if (p1 && p2) {
+      ctx.beginPath();
+      ctx.moveTo(p1.x * width, p1.y * height);
+      ctx.lineTo(p2.x * width, p2.y * height);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // 3. Draw MediaPipe's 21 hand landmarks as small green dots (Requirement 2)
+  ctx.save();
+  ctx.fillStyle = '#00FF00';
+  for (const lm of landmarks) {
+    ctx.beginPath();
+    ctx.arc(lm.x * width, lm.y * height, 2.5, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function Dashboard({ notify }: { notify: (s: string) => void }) {
   const [camera, setCamera] = useState(false)
   const [running, setRunning] = useState(false)
@@ -149,7 +272,9 @@ function Dashboard({ notify }: { notify: (s: string) => void }) {
   const [predictionMode, setPredictionMode] = useState<'roi' | 'fallback_full_frame' | 'idle'>('idle')
   const [cropPreview, setCropPreview] = useState<string | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const handLandmarkerRef = useRef<any>(null)
+  const latestLandmarksRef = useRef<Array<{ x: number; y: number }> | null>(null)
   const fullCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const outCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -212,6 +337,70 @@ function Dashboard({ notify }: { notify: (s: string) => void }) {
     };
   }, [stream]);
 
+  // Real-time hand detection and green overlay loop
+  useEffect(() => {
+    if (!camera || !stream) {
+      if (overlayCanvasRef.current) {
+        const ctx = overlayCanvasRef.current.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
+      }
+      latestLandmarksRef.current = null;
+      return;
+    }
+
+    let animId: number;
+    let isDetecting = false;
+    let lastDetectTime = 0;
+
+    const loop = (timestamp: number) => {
+      const video = videoRef.current;
+      const canvas = overlayCanvasRef.current;
+      const landmarker = handLandmarkerRef.current;
+
+      if (
+        video &&
+        canvas &&
+        landmarker &&
+        video.readyState >= 2 &&
+        video.videoWidth > 0 &&
+        !video.paused &&
+        !video.ended
+      ) {
+        // Run detection every ~30ms (approx 30fps) for smooth real-time tracking
+        if (!isDetecting && timestamp - lastDetectTime >= 30) {
+          isDetecting = true;
+          lastDetectTime = timestamp;
+          try {
+            const results = landmarker.detect(video);
+            if (results.landmarks && results.landmarks.length > 0) {
+              latestLandmarksRef.current = results.landmarks[0];
+              drawHandOverlay(canvas, video, results.landmarks[0]);
+            } else {
+              latestLandmarksRef.current = null;
+              drawHandOverlay(canvas, video, null);
+            }
+          } catch (err) {
+            // Silently recover if frame was momentarily unavailable
+          } finally {
+            isDetecting = false;
+          }
+        }
+      }
+
+      animId = requestAnimationFrame(loop);
+    };
+
+    animId = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      if (overlayCanvasRef.current) {
+        const ctx = overlayCanvasRef.current.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
+      }
+    };
+  }, [camera, stream]);
+
   // Start camera – request permission and store stream
   const start = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -251,6 +440,11 @@ function Dashboard({ notify }: { notify: (s: string) => void }) {
     if (videoRef.current && videoRef.current.srcObject) {
       videoRef.current.srcObject = null;
       console.log('[Camera] cleared video srcObject');
+    }
+    latestLandmarksRef.current = null;
+    if (overlayCanvasRef.current) {
+      const ctx = overlayCanvasRef.current.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
     }
     setStream(null);
     setRunning(false);
@@ -295,7 +489,9 @@ function Dashboard({ notify }: { notify: (s: string) => void }) {
     // 3. Hand Localization & SignFrame Crop (with safe full-frame fallback)
     if (useRoi && handLandmarkerRef.current) {
       try {
-        const detection = handLandmarkerRef.current.detect(fullCanvas);
+        const detection = latestLandmarksRef.current
+          ? { landmarks: [latestLandmarksRef.current] }
+          : handLandmarkerRef.current.detect(fullCanvas);
         if (detection.landmarks && detection.landmarks.length > 0) {
           const roiResult = extractSignFrameRoi(
             video,
@@ -432,16 +628,30 @@ function Dashboard({ notify }: { notify: (s: string) => void }) {
           </div>
           <div className={`camera-stage ${camera ? 'camera-active' : ''}`}>
             <div className="camera-corners"><i /><i /><i /><i /></div>
-            {camera ?
-              <video ref={videoRef} className="camera-video" autoPlay playsInline muted />
-              :
+            {camera ? (
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                <video ref={videoRef} className="camera-video" autoPlay playsInline muted />
+                <canvas
+                  ref={overlayCanvasRef}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: '100%',
+                    pointerEvents: 'none',
+                    zIndex: 2,
+                  }}
+                />
+              </div>
+            ) : (
               <div className="camera-empty">
                 <span className="camera-empty-icon"><Camera size={24} /></span>
                 <strong>Your camera preview lives here</strong>
                 <p>Start the camera to see a live preview.</p>
                 <button className="button button-primary" onClick={start}><Play size={15} fill="currentColor" /> Start camera</button>
               </div>
-            }
+            )}
             <span className="stage-caption"><span className="status-dot" />{camera ? 'Live camera feed' : 'Waiting for camera'}</span>
             <span className="stage-counter">{camera ? 'CAMERA FEED · 00:0' + Math.min(tick, 9) : 'WAITING FOR CAMERA'}</span>
           </div>
@@ -512,6 +722,11 @@ function Dashboard({ notify }: { notify: (s: string) => void }) {
                 setCropPreview(null);
                 setUseRoi(true);
                 setPrediction(null);
+                latestLandmarksRef.current = null;
+                if (overlayCanvasRef.current) {
+                  const ctx = overlayCanvasRef.current.getContext('2d');
+                  if (ctx) ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
+                }
                 notify('Session reset');
               }}
             >
