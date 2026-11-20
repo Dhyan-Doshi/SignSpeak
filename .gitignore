@@ -31,6 +31,7 @@ next-env.d.ts
 # Python & Virtual Environments
 # ==========================================
 .venv/
+.poc_env/
 env/
 venv/
 ENV/
