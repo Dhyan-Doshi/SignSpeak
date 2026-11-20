@@ -44,4 +44,6 @@ from backend.routers.predict import router as predict_router
 app.include_router(predict_router)
 
 from backend.routers.feedback import router as feedback_router
+from backend.routers.fine_tune import router as fine_tune_router
 app.include_router(feedback_router, prefix="/feedback", tags=["feedback"])
+app.include_router(fine_tune_router, prefix="/fine_tune", tags=["fine_tune"])
