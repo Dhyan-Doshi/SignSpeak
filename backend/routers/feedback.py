@@ -108,6 +108,7 @@ async def save_sample(
     predicted_label: str = Form(""),
     confidence: float = Form(0.0),
     source: str = Form("confirmed"),  # 'confirmed' | 'corrected'
+    session_id: Optional[str] = Form(None),
 ):
     """Save a confirmed or corrected 128x128 ROI sample with persistent metadata."""
     if class_label not in VALID_CLASSES_SET:

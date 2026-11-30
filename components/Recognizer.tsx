@@ -164,8 +164,10 @@ function drawHandOverlay(
 
     ctx.save()
     ctx.strokeStyle = '#00FF00'
-    ctx.lineWidth = 1.5
+    ctx.lineWidth = 2.5
     ctx.lineCap = 'square'
+    ctx.shadowColor = 'rgba(0, 255, 0, 0.45)'
+    ctx.shadowBlur = 6
 
     ctx.beginPath()
     // Top-Left corner ┌
@@ -195,9 +197,11 @@ function drawHandOverlay(
   // Draw connecting landmark lines in bright green
   ctx.save()
   ctx.strokeStyle = '#00FF00'
-  ctx.lineWidth = 1.5
+  ctx.lineWidth = 3.5
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
+  ctx.shadowColor = 'rgba(0, 255, 0, 0.5)'
+  ctx.shadowBlur = 6
   for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
     const p1 = landmarks[startIdx]
     const p2 = landmarks[endIdx]
@@ -210,13 +214,18 @@ function drawHandOverlay(
   }
   ctx.restore()
 
-  // Draw 21 landmark dots in bright green
+  // Draw 21 landmark dots in bright green with crisp dark outline
   ctx.save()
   ctx.fillStyle = '#00FF00'
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)'
+  ctx.lineWidth = 1.5
+  ctx.shadowColor = 'rgba(0, 255, 0, 0.6)'
+  ctx.shadowBlur = 6
   for (const lm of landmarks) {
     ctx.beginPath()
-    ctx.arc(lm.x * width, lm.y * height, 2.5, 0, 2 * Math.PI)
+    ctx.arc(lm.x * width, lm.y * height, 5, 0, 2 * Math.PI)
     ctx.fill()
+    ctx.stroke()
   }
   ctx.restore()
 }
@@ -749,7 +758,7 @@ export default function Recognizer() {
                     />
                     <canvas
                       ref={overlayCanvasRef}
-                      className="absolute inset-0 w-full h-full pointer-events-none"
+                      className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                       style={{ transform: 'scaleX(-1)' }}
                     />
                   </>
